@@ -15,6 +15,12 @@
   const keymapToggle = document.getElementById('keymap-toggle');
   const archiveStatus = document.getElementById('archive-status');
   const importFile = document.getElementById('import-file');
+  const pager = document.getElementById('ime-pager');
+  const prevPage = document.getElementById('ime-page-prev');
+  const nextPage = document.getElementById('ime-page-next');
+  const pageStatus = document.getElementById('ime-page-status');
+  const exportTouch = document.getElementById('export-touch');
+  const importTouch = document.getElementById('import-touch');
 
   if (!window.XingyuIME || !window.XINGYU_DICTIONARY || !window.XingyuNoteFormat) {
     console.error('兴语记事本：未找到 dictionary.js、ime.js 或 note-format.js。');
@@ -28,6 +34,14 @@
 
   // 本次编码开始时 textarea 的选区；上屏时替换的是这段选区，而不是在别处插入。
   let anchor = null;
+  // 手机软键盘会先把字母写进 textarea（通常是 composition 组合文本）。
+  // 此时编码暂存在原文中；上屏、翻页或取消时再把它换成结果。
+  let inlineDraft = false;
+  let previousValue = textarea.value;
+
+  const touchDevice = window.matchMedia('(pointer: coarse)').matches ||
+    (navigator.maxTouchPoints || 0) > 0;
+  document.documentElement.classList.toggle('is-touch', touchDevice);
 
   const GAP_X = 6.5;
   const GAP_Y = 11.5;
@@ -45,13 +59,16 @@
     if (!row || panel.clientHeight >= panel.scrollHeight) return;
     const panelBox = panel.getBoundingClientRect();
     const rowBox = row.getBoundingClientRect();
+    // 触屏翻页条吸在面板顶部，选中行需要避开它。
+    const pagerHeight = pager && !pager.hidden && getComputedStyle(pager).display !== 'none'
+      ? pager.offsetHeight + 8 : 0;
     // rowBox 已包含 panel.scrollTop 的影响，换算回滚动内容坐标。
     const rowTop = rowBox.top - panelBox.top + panel.scrollTop;
     const rowBottom = rowTop + rowBox.height;
-    const viewTop = panel.scrollTop;
-    const viewBottom = viewTop + panel.clientHeight;
+    const viewTop = panel.scrollTop + pagerHeight;
+    const viewBottom = panel.scrollTop + panel.clientHeight;
     if (rowTop < viewTop + 2) {
-      panel.scrollTop = Math.max(0, rowTop - 2);
+      panel.scrollTop = Math.max(0, rowTop - pagerHeight - 2);
     } else if (rowBottom > viewBottom - 2) {
       panel.scrollTop = Math.max(0, rowBottom + 2 - panel.clientHeight);
     }
@@ -60,6 +77,7 @@
   function render() {
     if (!composer.active) {
       panel.hidden = true;
+      if (pager) pager.hidden = true;
       list.replaceChildren();
       codeEl.textContent = '';
       live.textContent = '';
@@ -110,6 +128,8 @@
 
     list.replaceChildren(fragment);
     panel.hidden = false;
+    if (pager) pager.hidden = composer.pageCount <= 1;
+    if (pageStatus) pageStatus.textContent = (composer.page + 1) + ' / ' + composer.pageCount;
     panel.scrollTop = panel.clientHeight < panel.scrollHeight ? panel.scrollTop : 0;
     textarea.setAttribute('aria-expanded', 'true');
     textarea.setAttribute('aria-activedescendant', 'ime-option-' + composer.highlight);
@@ -171,37 +191,80 @@
     return { left: rect.left, top: rect.top, bottom: rect.top + lineHeight, height: lineHeight };
   }
 
+  function visibleBounds() {
+    const viewport = window.visualViewport;
+    if (viewport && viewport.width > 0 && viewport.height > 0) {
+      return {
+        left: viewport.offsetLeft,
+        top: viewport.offsetTop,
+        width: viewport.width,
+        height: viewport.height,
+        right: viewport.offsetLeft + viewport.width,
+        bottom: viewport.offsetTop + viewport.height,
+      };
+    }
+    const width = document.documentElement.clientWidth || window.innerWidth;
+    const height = document.documentElement.clientHeight || window.innerHeight;
+    return { left: 0, top: 0, width, height, right: width, bottom: height };
+  }
+
   function positionPanel() {
     if (!composer.active || panel.hidden) return;
     const caret = measureCaret();
+    const view = visibleBounds();
+    // 软键盘弹出时 visualViewport 会缩小，但布局视口不一定变。
+    // 先量出完整高度，再按光标上下真正可用的空间决定展开在哪边、是否滚动。
+    panel.style.maxHeight = 'none';
+    const naturalHeight = panel.offsetHeight;
     const width = panel.offsetWidth;
-    const height = panel.offsetHeight;
-    const viewWidth = window.innerWidth;
-    const viewHeight = window.innerHeight;
+
+    const safeHeight = Math.max(1, view.height - EDGE * 2);
+    const minLeft = view.left + EDGE;
+    const maxLeft = Math.max(minLeft, view.right - EDGE - width);
 
     // 默认：浮层左上角在光标右侧 6.5px、下方 11.5px（与参考图坐标吻合）。
     let left = caret.left + GAP_X;
-    if (left + width > viewWidth - EDGE) {
+    if (left > maxLeft) {
       const fromLeftSide = caret.left - GAP_X - width;
-      left = fromLeftSide >= EDGE ? fromLeftSide : Math.max(EDGE, viewWidth - EDGE - width);
+      left = fromLeftSide >= minLeft ? fromLeftSide : maxLeft;
     }
-    left = Math.max(EDGE, Math.min(left, Math.max(EDGE, viewWidth - EDGE - width)));
+    left = Math.max(minLeft, Math.min(left, maxLeft));
 
-    let top = caret.bottom + GAP_Y;
-    if (top + height > viewHeight - EDGE) {
-      const above = caret.top - GAP_Y - height;
-      if (above >= EDGE) {
-        top = above;
-      } else {
-        // 上下都放不下时优先留在视口内，浮层本身可滚动。
-        top = Math.max(EDGE, Math.min(caret.bottom + GAP_Y, viewHeight - EDGE - height));
-      }
+    const belowTop = caret.bottom + GAP_Y;
+    const aboveTop = caret.top - GAP_Y;
+    const roomBelow = view.bottom - EDGE - belowTop;
+    const roomAbove = aboveTop - (view.top + EDGE);
+    const minUseful = Math.min(naturalHeight, 170);
+    let top = belowTop;
+    let height = naturalHeight;
+    let placement = 'below';
+
+    if (naturalHeight <= roomBelow) {
+      height = naturalHeight;
+    } else if (naturalHeight <= roomAbove) {
+      placement = 'above';
+      height = naturalHeight;
+    } else if (roomBelow >= roomAbove && roomBelow >= minUseful) {
+      height = Math.min(naturalHeight, roomBelow);
+    } else if (roomAbove > roomBelow && roomAbove >= minUseful) {
+      placement = 'above';
+      height = Math.min(naturalHeight, roomAbove);
+    } else {
+      // 上下都太窄（例如横屏且键盘展开）：至少留在可视区域内，内容可滚动。
+      height = Math.min(naturalHeight, Math.max(1, safeHeight));
     }
-    top = Math.max(EDGE, top);
+    height = Math.max(1, Math.min(height, safeHeight));
+    panel.style.maxHeight = Math.floor(height) + 'px';
+    const renderedHeight = panel.offsetHeight;
+    if (placement === 'above') top = aboveTop - renderedHeight;
+    else if (top + renderedHeight > view.bottom - EDGE) top = view.top + EDGE;
+
+    const maxTop = Math.max(view.top + EDGE, view.bottom - EDGE - renderedHeight);
+    top = Math.max(view.top + EDGE, Math.min(top, maxTop));
 
     panel.style.left = left.toFixed(2) + 'px';
     panel.style.top = top.toFixed(2) + 'px';
-    panel.dataset.placement = top < caret.top ? 'above' : 'below';
+    panel.dataset.placement = placement;
   }
 
   // ---------- 写入记事本 ----------
@@ -210,11 +273,14 @@
     if (document.activeElement !== textarea) return;
     const caret = measureCaret();
     const box = textarea.getBoundingClientRect();
+    const view = visibleBounds();
     const padding = 8;
-    if (caret.bottom > box.bottom - padding) {
-      textarea.scrollTop += caret.bottom - box.bottom + padding;
-    } else if (caret.top < box.top + padding) {
-      textarea.scrollTop -= box.top + padding - caret.top;
+    const visibleTop = Math.max(box.top, view.top) + padding;
+    const visibleBottom = Math.min(box.bottom, view.bottom) - padding;
+    if (caret.bottom > visibleBottom) {
+      textarea.scrollTop += caret.bottom - visibleBottom;
+    } else if (caret.top < visibleTop) {
+      textarea.scrollTop -= visibleTop - caret.top;
     }
   }
 
@@ -238,11 +304,17 @@
 
   // 清理本次编码、收起菜单，再写入上屏文本。composer 必须先清空，
   // 这样 execCommand 触发的 input 事件不会被误认成“外部改动”而打断。
-  function finishWithText(text) {
+  function finishWithText(text, draftRange) {
+    const range = draftRange ||
+      (inlineDraft && anchor ? { start: anchor.start, end: anchor.start + composer.code.length } : null);
     composer.reset();
     anchor = null;
+    inlineDraft = false;
     render();
+    // 手机软键盘的暂存编码在 textarea 里，选字时把整段编码换成一个字形。
+    if (range) textarea.setSelectionRange(range.start, range.end);
     insertText(text);
+    previousValue = textarea.value;
   }
 
   function rememberAnchor() {
@@ -252,9 +324,18 @@
   }
 
   function cancelComposition() {
+    const range = inlineDraft && anchor
+      ? { start: anchor.start, end: anchor.start + composer.code.length }
+      : null;
     composer.cancel();
     anchor = null;
+    inlineDraft = false;
     render();
+    if (range) {
+      textarea.setRangeText('', range.start, range.end, 'end');
+      previousValue = textarea.value;
+      ensureCaretInView();
+    }
   }
 
   // ---------- 存档：导出 / 导入 ----------
@@ -367,14 +448,165 @@
     return true;
   }
 
+  // ---------- 手机软键盘：将浏览器原生组合文本接回同一套候选状态 ----------
+
+  function inlineDraftRange() {
+    return inlineDraft && anchor
+      ? { start: anchor.start, end: anchor.start + composer.code.length }
+      : null;
+  }
+
+  // 只把原生输入看作一次“待上屏的编码”。外部粘贴、表情或系统输入法的成句
+  // 输入不属于这里，直接保留为普通正文。
+  function isSoftInputEvent(event) {
+    return event.isComposing || event.inputType === 'insertCompositionText' ||
+      (touchDevice && (event.inputType === 'insertText' || event.inputType === 'insertReplacementText'));
+  }
+
+  function findEdit(before, after) {
+    let start = 0;
+    const limit = Math.min(before.length, after.length);
+    while (start < limit && before[start] === after[start]) start += 1;
+    let suffix = 0;
+    while (suffix < before.length - start && suffix < after.length - start &&
+      before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) {
+      suffix += 1;
+    }
+    return {
+      start,
+      end: after.length - suffix,
+      removed: before.slice(start, before.length - suffix),
+      inserted: after.slice(start, after.length - suffix),
+    };
+  }
+
+  // 丢掉正在编辑的编码状态，但不改 textarea 的内容（外部改动/光标离开时用）。
+  function abandonInlineDraft() {
+    if (!inlineDraft) return;
+    composer.reset();
+    anchor = null;
+    inlineDraft = false;
+    render();
+    previousValue = textarea.value;
+  }
+
+  function mobilePunctuation(ch) {
+    if (ch === '，') return ',';
+    if (ch === '。') return '.';
+    if (ch === '－') return '-';
+    if (ch === '＝') return '=';
+    if (ch === '’') return "'";
+    if (ch === '\u3000') return ' ';
+    return ch;
+  }
+
+  // beforeinput 可取消的普通按键先走这里，体验与电脑键盘一致。
+  function handleInlineBeforeInput(event) {
+    const range = inlineDraftRange();
+    if (!range || !composer.active) return false;
+    const type = event.inputType || '';
+    if (type === 'insertLineBreak' || type === 'insertParagraph') {
+      event.preventDefault();
+      const item = composer.selected();
+      if (item) finishWithText(item.text, range);
+      return true;
+    }
+    if (type !== 'insertText' || typeof event.data !== 'string' || event.data.length !== 1) return false;
+    const ch = mobilePunctuation(event.data);
+    if (ch === ' ' || ch === "'") {
+      event.preventDefault();
+      const item = composer.selected();
+      if (item) finishWithText(item.text, range);
+      return true;
+    }
+    if (ch >= '0' && ch <= '9') {
+      event.preventDefault();
+      const item = composer.choosePosition(ch === '0' ? 9 : Number(ch) - 1);
+      if (item) finishWithText(item.text, range);
+      return true;
+    }
+    if (ch === '-' || ch === ',' || ch === '=' || ch === '.') {
+      event.preventDefault();
+      if (composer.changePage(ch === '-' || ch === ',' ? -1 : 1)) render();
+      return true;
+    }
+    return false;
+  }
+
+  // 原生组合输入不能 preventDefault；等浏览器更新完 textarea 后同步编码。
+  function handleInlineInput(event, before, after) {
+    if (!(inlineDraft && composer.active && anchor)) return;
+    const start = anchor.start;
+    const oldCode = composer.code;
+    const oldLength = oldCode.length;
+    const newLength = oldLength + (after.length - before.length);
+    const draftRange = { start, end: start + Math.max(0, newLength) };
+
+    // 输入必须仍发生在这段编码处；否则直接退回普通文本。
+    if (newLength < 0 || before.slice(0, start) !== after.slice(0, start) ||
+      before.slice(start + oldLength) !== after.slice(start + newLength)) {
+      abandonInlineDraft();
+      return;
+    }
+    if (newLength === 0) {
+      composer.reset();
+      anchor = null;
+      inlineDraft = false;
+      render();
+      return;
+    }
+
+    const raw = after.slice(start, start + newLength);
+    const lower = raw.toLowerCase();
+    const characters = Array.from(lower);
+    if (characters.every((ch) => composer.isCodeCharacter(ch))) {
+      composer.reset();
+      for (const ch of characters) composer.append(ch);
+      render();
+      ensureCaretInView();
+      return;
+    }
+
+    // 软键盘把空格、标点、数字附加到组合文本时，在这里转成选字/翻页命令。
+    if (lower.startsWith(oldCode) && lower.length > oldLength) {
+      const suffix = lower.slice(oldLength);
+      if (Array.from(suffix).length === 1) {
+        const ch = mobilePunctuation(suffix);
+        if (ch === ' ' || ch === "'") {
+          const item = composer.selected();
+          if (item) finishWithText(item.text, draftRange);
+          return;
+        }
+        if (ch >= '0' && ch <= '9') {
+          const item = composer.choosePosition(ch === '0' ? 9 : Number(ch) - 1);
+          if (item) finishWithText(item.text, draftRange);
+          else {
+            textarea.setRangeText('', start + oldLength, start + newLength, 'end');
+            previousValue = textarea.value;
+            render();
+          }
+          return;
+        }
+        if (ch === '-' || ch === ',' || ch === '=' || ch === '.') {
+          textarea.setRangeText('', start + oldLength, start + newLength, 'end');
+          previousValue = textarea.value;
+          if (composer.changePage(ch === '-' || ch === ',' ? -1 : 1)) render();
+          ensureCaretInView();
+          return;
+        }
+      }
+    }
+
+    // 不是本方案编码（例如用户临时切到了中文输入法）：留下原生文本，收起候选。
+    abandonInlineDraft();
+  }
+
   textarea.addEventListener('keydown', (event) => {
     if (event.defaultPrevented) return;
 
-    // 如果系统输入法抢先接管（例如系统仍处于中文模式），不抢它的原生组合输入。
-    if (event.isComposing || event.keyCode === 229) {
-      if (composer.active) cancelComposition();
-      return;
-    }
+    // 手机软键盘的普通按键统一是 keyCode 229，真正内容交给 composition/input。
+    // 外接键盘在原生组合期间仍可能带 isComposing=true，所以控制键放在其前面处理。
+    if (event.keyCode === 229) return;
 
     // 文件快捷键已在文档捕获阶段处理；其他 Ctrl/Cmd/Alt 操作留给浏览器。
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -387,6 +619,39 @@
       if (keymapToggle) keymapToggle.click();
       return;
     }
+
+    // 已有软键盘暂存编码时，后续按键交给原生编辑和上面的 input 处理，
+    // 避免同一键既改 composer 又改 textarea。Esc 仍可取消整段。
+    if (inlineDraft) {
+      if (key === 'Escape' || key === 'Esc') {
+        event.preventDefault();
+        cancelComposition();
+      } else if (key === 'ArrowDown' || key === 'ArrowRight') {
+        event.preventDefault();
+        if (composer.move(1)) render();
+      } else if (key === 'ArrowUp' || key === 'ArrowLeft') {
+        event.preventDefault();
+        if (composer.move(-1)) render();
+      } else if (key === ' ' || key === 'Spacebar' || key === 'Enter' || key === "'") {
+        event.preventDefault();
+        const range = inlineDraftRange();
+        const item = composer.selected();
+        if (item) finishWithText(item.text, range);
+      } else if (key.length === 1 && key >= '0' && key <= '9') {
+        event.preventDefault();
+        const range = inlineDraftRange();
+        const item = composer.choosePosition(key === '0' ? 9 : Number(key) - 1);
+        if (item) finishWithText(item.text, range);
+      } else if (key === '-' || key === ',' || key === '=' || key === '.') {
+        event.preventDefault();
+        const delta = key === '-' || key === ',' ? -1 : 1;
+        if (composer.changePage(delta)) render();
+      }
+      return;
+    }
+
+    // 其他情况下，系统输入法抢先接管（例如桌面切到中文模式）就不抢原生组合。
+    if (event.isComposing) return;
 
     if (!composer.active) {
       if (isCodeKey(key)) {
@@ -489,15 +754,65 @@
     else requestImport();
   }, true);
 
-  textarea.addEventListener('input', () => {
-    if (composer.active) cancelComposition();
+  textarea.addEventListener('beforeinput', (event) => {
+    handleInlineBeforeInput(event);
+  });
+
+  textarea.addEventListener('input', (event) => {
+    const before = previousValue;
+    const after = textarea.value;
+    previousValue = after;
+
+    // 软键盘已经开始在 textarea 里编辑编码：每次原生更新只同步状态，
+    // 不取消候选，也不另插一份字母。
+    if (inlineDraft && composer.active) {
+      handleInlineInput(event, before, after);
+      return;
+    }
+    if (composer.active) {
+      cancelComposition();
+      return;
+    }
+    if (!isSoftInputEvent(event)) return;
+
+    const edit = findEdit(before, after);
+    if (edit.inserted.length !== 1) return;
+    const ch = edit.inserted;
+
+    // 不编码时，软键盘的逗号也按 half_shape 上屏全角空格。
+    if (ch === ',' || ch === '，') {
+      textarea.setRangeText('\u3000', edit.start, edit.end, 'end');
+      previousValue = textarea.value;
+      ensureCaretInView();
+      return;
+    }
+
+    const normalized = /^[A-Z]$/.test(ch) ? ch.toLowerCase() : ch;
+    if (!composer.isCodeCharacter(normalized)) return;
+    composer.reset();
+    if (!composer.append(normalized)) return;
+    anchor = { start: edit.start, end: edit.start };
+    inlineDraft = true;
+    render();
+    ensureCaretInView();
   });
 
   textarea.addEventListener('compositionstart', () => {
-    if (composer.active) cancelComposition();
+    // 手机正在组合的编码本身就在 textarea 中生存；只有桌面鼠标键盘路径下
+    // 外部突然接管组合输入时，才收起原来的仅内存编码。
+    if (composer.active && !inlineDraft) cancelComposition();
   });
 
   textarea.addEventListener('blur', () => {
+    if (inlineDraft) {
+      // 原生编码已在记事本里，失焦只收起候选，不重复写入原始字母。
+      composer.reset();
+      anchor = null;
+      inlineDraft = false;
+      render();
+      previousValue = textarea.value;
+      return;
+    }
     if (!composer.active) return;
     // 标准输入法失焦时提交未完成的原始编码；这里不用 execCommand（焦点已经离开）。
     const raw = composer.code;
@@ -521,6 +836,15 @@
   document.addEventListener('selectionchange', () => {
     if (!composer.active || !anchor) return;
     if (document.activeElement !== textarea) return;
+    if (inlineDraft) {
+      const end = anchor.start + composer.code.length;
+      // 原生组合过程中，浏览器会把选区放在这段状态内或覆盖它，
+      // 只有光标明确去了别处才放弃候选；原生文字仍保留在记事本中。
+      if (textarea.selectionStart < anchor.start || textarea.selectionEnd > end) {
+        abandonInlineDraft();
+      }
+      return;
+    }
     if (textarea.selectionStart !== anchor.start || textarea.selectionEnd !== anchor.end) {
       cancelComposition();
     }
@@ -534,12 +858,14 @@
     if (!composer.active) return;
     const row = event.target.closest('.ime-row');
     if (!row || !list.contains(row)) return;
+    const draftRange = inlineDraftRange();
     const item = composer.choosePosition(Number(row.dataset.position));
-    if (item) finishWithText(item.text);
+    if (item) finishWithText(item.text, draftRange);
   });
 
   list.addEventListener('pointermove', (event) => {
     if (!composer.active) return;
+    if (event.pointerType === 'touch') return;
     const row = event.target.closest('.ime-row');
     if (!row || !list.contains(row)) return;
     const position = Number(row.dataset.position);
@@ -549,9 +875,54 @@
     }
   });
 
-  window.addEventListener('resize', () => {
+  function reposition() {
     if (composer.active) positionPanel();
+  }
+
+  window.addEventListener('resize', reposition);
+  window.addEventListener('scroll', reposition, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', reposition);
+    window.visualViewport.addEventListener('scroll', reposition);
+  }
+
+  // ---------- 触屏翻页与存档按钮 ----------
+
+  function bindTapButton(button, action) {
+    if (!button) return;
+    button.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      action();
+    });
+    // 实体键盘 Enter/空格或辅助技术生成的 click 没有指针按下，在这里补上。
+    button.addEventListener('click', (event) => {
+      if (event.detail === 0) action();
+    });
+  }
+
+  bindTapButton(prevPage, () => {
+    if (composer.active && composer.changePage(-1)) {
+      render();
+      ensureCaretInView();
+    }
   });
+  bindTapButton(nextPage, () => {
+    if (composer.active && composer.changePage(1)) {
+      render();
+      ensureCaretInView();
+    }
+  });
+
+  if (exportTouch) {
+    // 不抢输入焦点，避免点导出时软键盘收起、组合文本丢失。
+    exportTouch.addEventListener('pointerdown', (event) => event.preventDefault());
+    exportTouch.addEventListener('click', exportNote);
+  }
+  if (importTouch) {
+    importTouch.addEventListener('pointerdown', (event) => event.preventDefault());
+    importTouch.addEventListener('click', requestImport);
+  }
 
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => {

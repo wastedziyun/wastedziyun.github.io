@@ -100,6 +100,7 @@ body {
   overflow-wrap: break-word;
   word-break: normal;
   overflow: auto;
+  overscroll-behavior: contain;
   scrollbar-color: #4b4b47 var(--page);
 }
 
@@ -243,6 +244,15 @@ body {
 .keymap-toggle:focus-visible {
   outline: 1px solid var(--sky);
   outline-offset: 2px;
+}
+
+/* 电脑键盘用快捷键导入、导出；触屏设备露出宽度足够的实体按钮。 */
+.touch-save {
+  display: none !important;
+}
+
+.is-touch .touch-save {
+  display: inline-flex !important;
 }
 
 .archive-status {
@@ -505,6 +515,67 @@ body {
   padding: 0;
   color: var(--lime);
   overflow: visible;
+}
+
+/* 候选超过一页时，触屏设备在面板顶部使用不会随候选滚走的翻页条。 */
+.ime-pager {
+  display: none;
+}
+
+.is-touch .ime-pager:not([hidden]) {
+  position: sticky;
+  top: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  margin: 0 0 12px;
+  padding: 1px 2px 8px;
+  border-bottom: 1px solid #353533;
+  background: var(--menu);
+  color: var(--sky);
+  font: 500 12.5px/1.3 "Open Sans Web", "Open Sans", "Segoe UI", sans-serif;
+  letter-spacing: 0.03em;
+}
+
+.ime-page-button {
+  flex: none;
+  min-height: 30px;
+  margin: 0;
+  padding: 3px 9px;
+  border: 1px solid #3b3b38;
+  border-radius: 6px;
+  background: #2a2a29;
+  color: var(--sky);
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ime-page-button:active {
+  border-color: rgba(218, 246, 146, 0.42);
+  background: var(--selected);
+  color: var(--lime);
+}
+
+.ime-page-button:focus-visible {
+  outline: 1px solid var(--sky);
+  outline-offset: 2px;
+}
+
+.ime-page-status {
+  flex: 1 1 auto;
+  color: #aaa9a2;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* 每页十项。候选项字号 38px；标签右对齐，字形起点在行内 52px，

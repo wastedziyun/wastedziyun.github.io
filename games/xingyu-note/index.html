@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#272727">
   <meta name="description" content="使用《外星來信》Rime 方案的兴语记事本。键盘输入英文字母，在光标旁选择对应字形，可用 Tab 查看输入方案并导出、导入 JSON 存档。">
@@ -51,6 +51,8 @@
           <span>输入方案</span>
           <kbd class="keymap-toggle-key" aria-hidden="true">Tab</kbd>
         </button>
+        <button class="keymap-toggle touch-save" id="export-touch" type="button" title="导出 JSON 存档">导出</button>
+        <button class="keymap-toggle touch-save" id="import-touch" type="button" title="导入 JSON 存档">导入</button>
       </div>
       <div class="shortcut-notes" role="group" aria-label="输入与存档快捷键">
         <p><span>上一页</span><kbd>-/,</kbd></p>
@@ -81,6 +83,11 @@
       <svg class="ime-chevron" viewBox="0 0 9 8" width="9" height="8" focusable="false" aria-hidden="true">
         <path d="M1.4 6.5 4.5 2.9l3.1 3.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
+    </div>
+    <div class="ime-pager" id="ime-pager" role="group" aria-label="候选翻页" hidden>
+      <button class="ime-page-button" id="ime-page-prev" type="button" aria-label="上一页候选">上一页</button>
+      <span class="ime-page-status" id="ime-page-status" aria-hidden="true"></span>
+      <button class="ime-page-button" id="ime-page-next" type="button" aria-label="下一页候选">下一页</button>
     </div>
     <ol class="ime-list" id="ime-list" role="listbox" aria-label="兴语候选字"></ol>
   </div>
