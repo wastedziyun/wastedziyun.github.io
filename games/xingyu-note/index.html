@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#272727">
+  <meta name="description" content="使用《外星來信》Rime 方案的兴语记事本。键盘输入英文字母，在光标旁选择对应字形，可用 Tab 查看输入方案并导出、导入 JSON 存档。">
+  <title>兴语记事本</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 页面只有一张无边记事纸；候选菜单仅在输入编码时出现在光标旁。 -->
+  <main class="notepad">
+    <textarea id="notepad"
+      aria-label="记事本"
+      aria-controls="ime-list"
+      aria-autocomplete="list"
+      aria-expanded="false"
+      role="combobox"
+      autofocus
+      autocapitalize="off"
+      autocomplete="off"
+      autocorrect="off"
+      spellcheck="false"
+      placeholder=""
+      wrap="soft"></textarea>
+
+    <!-- 键位对照：由 keymap.js 根据方案派生规则生成；默认收起，不占记事区域。 -->
+    <section class="keymap" id="keymap" aria-labelledby="keymap-title" hidden>
+      <div class="keymap-head">
+        <h2 class="keymap-title" id="keymap-title">输入方案</h2>
+        <span class="keymap-legend" aria-hidden="true">按键 → 部件</span>
+      </div>
+      <div class="keymap-scroll" role="region" aria-label="按键与部件对照" tabindex="0">
+        <div class="keymap-grid" id="keymap-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    <div class="colophon-tools">
+      <div class="colophon-actions">
+        <button class="keymap-toggle" id="keymap-toggle" type="button"
+          aria-controls="keymap" aria-expanded="false" aria-label="显示输入方案（Tab）"
+          title="显示或隐藏输入方案（Tab）">
+          <svg viewBox="0 0 16 12" width="15" height="11" focusable="false" aria-hidden="true">
+            <rect x="0.75" y="1.25" width="14.5" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/>
+            <path d="M4 4.2h1M7.5 4.2h1M11 4.2h1M4.75 7.4h6.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+          </svg>
+          <span>输入方案</span>
+          <kbd class="keymap-toggle-key" aria-hidden="true">Tab</kbd>
+        </button>
+      </div>
+      <div class="shortcut-notes" role="group" aria-label="输入与存档快捷键">
+        <p><span>上一页</span><kbd>-/,</kbd></p>
+        <p><span>下一页</span><kbd>=/.</kbd></p>
+        <p><span>全角空格</span><kbd>,</kbd></p>
+        <p><span>导出</span><kbd>Ctrl+E</kbd></p>
+        <p><span>导入</span><kbd>Ctrl+I</kbd></p>
+      </div>
+      <span class="archive-status" id="archive-status" role="status" aria-live="polite" aria-atomic="true"></span>
+    </div>
+    <div class="credits">
+      <p>字体生成与码位分配参考 <a href="https://github.com/windlandneko/xingyu/" target="_blank" rel="noopener noreferrer">windlandneko/xingyu</a></p>
+      <p>输入方案参考 <a href="https://github.com/ChromosomeC/rime-MessageFromAliens" target="_blank" rel="noopener noreferrer">ChromosomeC/rime-MessageFromAliens</a></p>
+      <p>输入法界面风格参考<a href="https://rime.im/" target="_blank" rel="noopener noreferrer">rime</a>的 暗堂 / Dark Temple</p>
+      <p class="notice">源自游戏<a href="https://store.steampowered.com/app/1858720/" target="_blank" rel="noopener noreferrer">外星来信</a></p>
+      <p class="notice">非官方同人作品，仅限个人非商业使用</p>
+      <p class="notice">字形版权归 Artless Games</p>
+    </div>
+  </footer>
+
+  <!-- Ctrl+I 由 app.js 打开系统文件选择器；只接受本记事本导出的 UTF-8 JSON 存档。 -->
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
+
+  <!-- 候选菜单：位于光标旁的浮层。颜色、圆角、字距与列宽按参考截图还原。 -->
+  <div class="ime" id="ime" hidden>
+    <div class="ime-preedit" aria-hidden="true">
+      <span class="ime-code" id="ime-code"></span>
+      <svg class="ime-chevron" viewBox="0 0 9 8" width="9" height="8" focusable="false" aria-hidden="true">
+        <path d="M1.4 6.5 4.5 2.9l3.1 3.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <ol class="ime-list" id="ime-list" role="listbox" aria-label="兴语候选字"></ol>
+  </div>
+
+  <div class="sr-only" id="ime-live" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div class="caret-mirror" id="caret-mirror" aria-hidden="true"></div>
+
+  <script src="dictionary.js"></script>
+  <script src="ime.js"></script>
+  <script src="note-format.js"></script>
+  <script src="keymap.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
